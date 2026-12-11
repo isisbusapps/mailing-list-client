@@ -68,10 +68,3 @@ jobs:
         run: |
           mvn -B -f pom.xml --no-transfer-progress clean deploy 2>&1 | tee /tmp/deploy_output.txt \
             || grep -q "409 Conflict" /tmp/deploy_output.txt
-
-      - name: Publish test report
-        if: always()
-        uses: mikepenz/action-junit-report@v5
-        with:
-          report_paths: '**/target/surefire-reports/TEST-*.xml'
-          require_tests: false
