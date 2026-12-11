@@ -1,0 +1,77 @@
+# Dev build & deploy for the mailing-list-client Maven library.
+#
+# Migrated from Jenkinsfiles/Dev_Build_MailingListClient.jenkinsfile.
+#
+# - Pull requests: build and run the tests only (no deploy).
+# - Pushes to main: build, test, and deploy the -SNAPSHOT artifact to the
+#   isisbusapps Gitea Maven registry (see <distributionManagement> in pom.xml).
+#
+# The Dependabot patch auto-merge workflow waits on this workflow by name,
+# so keep the file name (dev-build-and-deploy.yaml) in sync with
+# .github/workflows/dependabot-auto-merge.yaml.
+#
+# Required secrets (org-level, same names used by establishment-service):
+#   GITEA_USERNAME - user with publish rights to the isisbusapps Gitea Maven registry
+#   GITEA_PASSWORD - password/token for that user
+
+name: Dev Build and Deploy
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: dev-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    name: Build and Deploy Snapshot
+    runs-on: fase-self-hosted
+    container: ghcr.io/isisbusapps/fase-gh-runner-container:latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+          # Writes ~/.m2/settings.xml with a <server> whose id matches the
+          # <distributionManagement> repository id in pom.xml. The values below
+          # are the names of environment variables resolved at deploy time.
+          server-id: gitea
+          server-username: MAVEN_USERNAME
+          server-password: MAVEN_PASSWORD
+
+      - name: Build and test
+        if: github.event_name == 'pull_request'
+        run: mvn -B -f pom.xml clean verify
+
+      - name: Build, test and deploy snapshot
+        if: github.event_name == 'push'
+        env:
+          MAVEN_USERNAME: ${{ secrets.GITEA_USERNAME }}
+          MAVEN_PASSWORD: ${{ secrets.GITEA_PASSWORD }}
+        # Gitea returns 409 Conflict if this exact artifact is already present;
+        # tolerate it so re-runs don't fail (matches establishment-service).
+        run: |
+          mvn -B -f pom.xml --no-transfer-progress clean deploy 2>&1 | tee /tmp/deploy_output.txt \
+            || grep -q "409 Conflict" /tmp/deploy_output.txt
+
+      - name: Publish test report
+        if: always()
+        uses: mikepenz/action-junit-report@v5
+        with:
+          report_paths: '**/target/surefire-reports/TEST-*.xml'
+          require_tests: false
