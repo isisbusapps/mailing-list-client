@@ -1,0 +1,32 @@
+{
+  "categories": [
+    {
+      "title": "## Added:",
+      "labels": ["type: feature"]
+    },
+    {
+      "title": "## Fixed:",
+      "labels": [
+        "type: bug",
+        "type: accessibility",
+        "type: performance",
+        "type: security",
+        "type: gdpr"
+      ]
+    },
+    {
+      "title": "## Changed:",
+      "labels": [
+        "type: enhancement",
+        "type: refactor",
+        "type: api-change",
+        "type: test"
+      ]
+    }
+  ],
+  "ignore_labels": ["ignore"],
+  "sort": { "order": "ASC", "on_property": "mergedAt" },
+  "template": "#{{CHANGELOG}}\n\n<details>\n<summary>Uncategorized</summary>\n\n#{{UNCATEGORIZED}}\n</details>",
+  "pr_template": "- ##{{NUMBER}} - #{{TITLE}}\n",
+  "empty_template": "- no changes"
+}

@@ -1,0 +1,121 @@
+# Build and prepare a release of the mailing-list-client Maven library.
+#
+# Migrated from Jenkinsfiles/Prod_Build_MailingListClient.jenkinsfile.
+#
+# Run manually from the Actions tab. Behaviour mirrors the old Jenkins job:
+#
+#   dry-run = true  (default) -> maven-release-plugin dry run only. Nothing is
+#                                pushed to Git or to the Gitea Maven registry.
+#   dry-run = false           -> full release: release:prepare (bumps the POM
+#                                version, commits and tags) and release:perform
+#                                (checks out the tag and deploys the release
+#                                artifact to the Gitea Maven registry), then a
+#                                GitHub pre-release is created from the new tag.
+#
+# Required secrets:
+#   WORKFLOW_TOKEN - PAT with repo + workflow scope (used to push the version
+#                    bump commit and tag created by maven-release-plugin)
+#   GITEA_USERNAME - user with publish rights to the isisbusapps Gitea Maven registry
+#   GITEA_PASSWORD - password/token for that user
+# (secret names match those used by establishment-service)
+
+name: Build and Prepare Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release-version:
+        description: 'Release version (semver, no v prefix), e.g. 0.0.7'
+        required: true
+        type: string
+      dry-run:
+        description: 'Dry run only (no artifacts pushed to Gitea, no version bump pushed to GitHub)'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  packages: read
+  pull-requests: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and Prepare Release
+    runs-on: fase-self-hosted-dind
+    container: ghcr.io/isisbusapps/fase-gh-runner-container:latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v6
+        with:
+          # maven-release-plugin needs full history to tag and push.
+          fetch-depth: 0
+          # Use the workflow token so the plugin can push the release commit
+          # and tag back to GitHub.
+          token: ${{ secrets.WORKFLOW_TOKEN }}
+
+      - name: Set up JDK 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+          server-id: gitea
+          server-username: MAVEN_USERNAME
+          server-password: MAVEN_PASSWORD
+
+      - name: Configure Git
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # Ensure the maven-release-plugin (git over https) pushes with the token.
+          git config --global url."https://x-access-token:${WORKFLOW_TOKEN}@github.com/".insteadOf "https://github.com/"
+        env:
+          WORKFLOW_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}
+
+      - name: Dry run release
+        if: ${{ inputs.dry-run }}
+        run: |
+          mvn -B -f pom.xml \
+            -DreleaseVersion=${{ inputs.release-version }} \
+            -Dtag=${{ inputs.release-version }} \
+            -Dresume=false -DdryRun=true \
+            release:clean release:prepare
+
+      - name: Prepare and perform release
+        if: ${{ !inputs.dry-run }}
+        env:
+          MAVEN_USERNAME: ${{ secrets.GITEA_USERNAME }}
+          MAVEN_PASSWORD: ${{ secrets.GITEA_PASSWORD }}
+        run: |
+          mvn -B -f pom.xml \
+            -DreleaseVersion=${{ inputs.release-version }} \
+            -Dtag=${{ inputs.release-version }} \
+            -Dresume=false \
+            release:clean release:prepare release:perform
+
+      - name: Build changelog
+        if: ${{ !inputs.dry-run }}
+        id: changelog
+        uses: mikepenz/release-changelog-builder-action@v6
+        with:
+          toTag: ${{ inputs.release-version }}
+          configuration: .github/release-changelog-config.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create GitHub pre-release
+        if: ${{ !inputs.dry-run }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release-version }}
+          name: Release ${{ inputs.release-version }}
+          body: ${{ steps.changelog.outputs.changelog }}
+          prerelease: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
